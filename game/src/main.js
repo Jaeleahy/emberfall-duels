@@ -5,7 +5,8 @@ import {
   newGame, shotState, startTurn, playCard, castSpell, attack,
   legalTargets, aiStep, heroPower, setDifficulty,
 } from './engine.js';
-import { CARDS } from './cards.js';
+import { CARDS, elementBonus } from './cards.js';
+import { captureFx, playFx, turnBanner, drawIn, celebrate } from './fx.js';
 import { renderTable } from './render.js';
 import { sfx } from './audio.js';
 
@@ -27,6 +28,24 @@ function draw() {
   renderTable(root, state, ui, handlers);
 }
 
+// Sound follows what the fx diff actually saw happen.
+function impactSfx(summary, spell = '') {
+  if (spell) sfx.spell(spell);
+  if (summary.deaths > 0) sfx.death();
+  if (summary.damage > 0) {
+    sfx.hit(summary.maxHit >= 5 || summary.deaths > 0);
+    if (summary.crit) sfx.crit();
+  }
+  if (summary.frozen > 0) sfx.freeze();
+  if (summary.heals > 0 && spell !== 'renew') sfx.heal();
+  if (summary.shield > 0 && spell !== 'aegis') sfx.shield();
+}
+
+function newCreatureUid(side, beforeUids) {
+  const fresh = state[side].board.find((c) => !beforeUids.has(c.uid));
+  return fresh ? fresh.uid : -1;
+}
+
 function setHint(html) {
   ui.hint = html;
   draw();
@@ -40,42 +59,64 @@ function clearSelection() {
   ui.pendingSpell = -1;
 }
 
+let endCelebrated = false;
 function checkEnd() {
   if (state.phase === 'ended') {
     clearSelection();
-    if (!shot) (state.winner === 'player' ? sfx.win : sfx.lose)();
     draw();
+    if (!shot && !endCelebrated) {
+      endCelebrated = true;
+      (state.winner === 'player' ? sfx.win : sfx.lose)();
+      celebrate(state.winner === 'player');
+    }
     return true;
   }
   return false;
 }
 
+function handGhost(index) {
+  const node = root.querySelector(`[data-hand-index="${index}"]`);
+  if (!node) return null;
+  const r = node.getBoundingClientRect();
+  return {
+    clone: node.cloneNode(true),
+    rect: { x: r.left, y: r.top, w: r.width, h: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 },
+  };
+}
+
 const handlers = {
   onStart(level = 'knight') {
+    endCelebrated = false;
     setDifficulty(state, level);
     state.phase = 'playing';
     startTurn(state, 'player');
     sfx.turn();
     draw();
+    turnBanner(`Turn ${state.turn} · Your move`);
+    drawIn(root, 'player');
   },
 
   onHeroPower() {
     if (state.active !== 'player' || ui.busy || state.phase !== 'playing') return;
+    const before = captureFx(root, state);
     const result = heroPower(state, 'player');
     if (!result.ok) { sfx.error(); setHint(result.why); return; }
-    sfx.spell();
     ui.hint = '';
     draw();
+    impactSfx(playFx(root, before, state, { sourceSuit: 'ember' }));
     checkEnd();
   },
 
   onRestart() {
+    endCelebrated = false;
     state = newGame();
     ui = freshUi();
     state.phase = 'playing';
     startTurn(state, 'player');
     sfx.turn();
     draw();
+    turnBanner(`Turn ${state.turn} · Your move`);
+    drawIn(root, 'player');
   },
 
   onHandCard(index) {
@@ -87,6 +128,10 @@ const handlers = {
       setHint(`<b>${def.name}</b> costs ${def.cost} energy — you have ${state.player.energy}.`);
       return;
     }
+    const before = captureFx(root, state);
+    const flyFrom = handGhost(index);
+    const beforeUids = new Set(state.player.board.map((c) => c.uid));
+    const comboBefore = state.player.comboShielded;
     const result = playCard(state, 'player', index);
     if (!result.ok) {
       sfx.error();
@@ -105,11 +150,24 @@ const handlers = {
       return;
     }
     clearSelection();
-    ui.dealtUid = state.player.board.length
-      ? state.player.board[state.player.board.length - 1].uid : -1;
-    if (def.kind === 'spell') sfx.spell(); else sfx.play();
+    ui.dealtUid = newCreatureUid('player', beforeUids);
     ui.hint = '';
     draw();
+    const overrides = new Map();
+    if (def.spell === 'inferno') {
+      for (const [uid, old] of before.creatures) {
+        if (old.side === 'ai') overrides.set(uid, 2);
+      }
+    }
+    const summary = playFx(root, before, state, {
+      sourceSuit: def.suit, spell: def.spell || '', casterSide: 'player',
+      landedUid: ui.dealtUid, damageOverride: overrides, flyFrom,
+      flyToRect: def.spell === 'renew' || def.spell === 'aegis' || def.spell === 'rally'
+        ? before.heroes.player.rect : null,
+    });
+    if (def.kind !== 'spell') sfx.play();
+    impactSfx(summary, def.spell || '');
+    if (!comboBefore && state.player.comboShielded) sfx.combo();
     checkEnd();
   },
 
@@ -141,23 +199,57 @@ const handlers = {
   onTarget(targetIndex) {
     if (!ui.targeting || ui.busy) return;
     if (ui.pendingSpell >= 0) {
+      const def = CARDS[state.player.hand[ui.pendingSpell]];
+      const targetUid = targetIndex >= 0 ? state.ai.board[targetIndex]?.uid : null;
+      const before = captureFx(root, state);
+      const flyFrom = handGhost(ui.pendingSpell);
+      const comboBefore = state.player.comboShielded;
       const result = castSpell(state, 'player', ui.pendingSpell, { side: 'ai', boardIndex: targetIndex });
       clearSelection();
       ui.hint = '';
-      if (result.ok) sfx.spell(); else sfx.error();
       draw();
+      if (result.ok) {
+        const overrides = new Map();
+        if (def.spell === 'bolt') {
+          overrides.set(targetIndex < 0 ? 'hero:ai' : targetUid, 3);
+        }
+        impactSfx(playFx(root, before, state, {
+          sourceSuit: def.suit, spell: def.spell, casterSide: 'player',
+          damageOverride: overrides, flyFrom,
+        }), def.spell);
+        if (!comboBefore && state.player.comboShielded) sfx.combo();
+      } else sfx.error();
       checkEnd();
       return;
     }
     if (ui.attacker >= 0) {
-      const attackerUid = state.player.board[ui.attacker]?.uid;
+      const attacker = state.player.board[ui.attacker];
+      const defender = targetIndex >= 0 ? state.ai.board[targetIndex] : null;
+      const bonus = defender
+        ? elementBonus(CARDS[attacker.id].suit, CARDS[defender.id].suit) : 0;
+      const overrides = new Map();
+      if (defender) {
+        overrides.set(defender.uid, attacker.atk + bonus);
+        overrides.set(attacker.uid, defender.atk
+          + elementBonus(CARDS[defender.id].suit, CARDS[attacker.id].suit));
+      } else {
+        overrides.set('hero:ai', attacker.atk);
+      }
+      const before = captureFx(root, state);
       const result = attack(state, 'player', ui.attacker, targetIndex);
       clearSelection();
       ui.hint = '';
-      ui.lungeUid = attackerUid;
-      if (result.ok) sfx.hit(); else sfx.error();
+      ui.lungeUid = attacker.uid;
       draw();
-      setTimeout(() => { ui.lungeUid = -1; if (!checkEnd()) draw(); }, 440);
+      if (result.ok) {
+        impactSfx(playFx(root, before, state, {
+          attackerUid: attacker.uid,
+          sourceSuit: CARDS[attacker.id].suit,
+          critUids: bonus && defender ? new Set([defender.uid]) : new Set(),
+          damageOverride: overrides,
+        }));
+      } else sfx.error();
+      setTimeout(() => { ui.lungeUid = -1; if (!checkEnd()) draw(); }, 520);
     }
   },
 
@@ -167,10 +259,14 @@ const handlers = {
     ui.busy = true;
     ui.hint = 'The Ashen Court considers its hand…';
     startTurn(state, 'ai');
+    sfx.turn(true);
     draw();
+    turnBanner('The Ashen Court moves', true);
+    drawIn(root, 'ai');
     const step = () => {
       if (checkEnd()) { ui.busy = false; return; }
       const before = state.ai.board.map((c) => c.uid);
+      const fxBefore = captureFx(root, state);
       const action = aiStep(state);
       if (action === null) {
         ui.busy = false;
@@ -178,16 +274,30 @@ const handlers = {
         startTurn(state, 'player');
         sfx.turn();
         draw();
+        turnBanner(`Turn ${state.turn} · Your move`);
+        drawIn(root, 'player');
+    drawIn(root, 'player');
         checkEnd();
         return;
       }
       const fresh = state.ai.board.find((c) => !before.includes(c.uid));
       ui.dealtUid = fresh ? fresh.uid : -1;
-      if (action.includes('attacks') || action.includes('Bolt')) sfx.hit();
-      else if (action.includes('Renew')) sfx.heal();
-      else sfx.play();
       draw();
-      setTimeout(step, 780);
+      const spell = action.includes('Inferno') ? 'inferno'
+        : action.includes('Bolt') ? 'bolt'
+        : action.includes('Snare') ? 'snare'
+        : action.includes('Renew') ? 'renew'
+        : action.includes('Aegis') ? 'aegis'
+        : action.includes('rallies') ? 'rally' : '';
+      const summary = playFx(root, fxBefore, state, {
+        spell, casterSide: 'ai', landedUid: ui.dealtUid,
+        attackSide: action.includes('attacks') ? 'ai' : null,
+        sourceSuit: spell === 'inferno' || spell === 'bolt' ? 'ember'
+          : spell === 'snare' ? 'tide' : undefined,
+      });
+      if (action.startsWith('plays')) sfx.play();
+      impactSfx(summary, spell);
+      setTimeout(step, 880);
     };
     setTimeout(step, 650);
   },

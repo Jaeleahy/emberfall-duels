@@ -18,7 +18,7 @@ export function cardElement(id, opts = {}) {
   card.style.setProperty('--hue', suit.hue);
   card.style.setProperty('--deep', suit.deep);
   card.style.setProperty('--rarity', rarity.color);
-  if (opts.cls) card.classList.add(...opts.cls.split(' '));
+  if (opts.cls) card.classList.add(...opts.cls.split(' ').filter(Boolean));
   if (opts.tilt !== undefined) card.style.setProperty('--tilt', `${opts.tilt}deg`);
   if (opts.lift !== undefined) card.style.setProperty('--lift', `${opts.lift}px`);
 
@@ -58,6 +58,7 @@ function heroBar(state, side, ui, handlers) {
   const s = state[side];
   const bar = el('div', `hero-bar${side === 'ai' ? ' enemy' : ''}`);
   const portrait = el('div', 'portrait');
+  portrait.dataset.hero = side;
   const pimg = document.createElement('img');
   pimg.src = side === 'ai' ? 'assets/hero-enemy.jpg' : 'assets/hero-player.jpg';
   pimg.alt = side === 'ai' ? 'The Ashen Court' : 'The Ember Knight';
@@ -125,6 +126,8 @@ function boardRow(state, side, ui, handlers) {
     if (ui.dealtUid === c.uid) classes.push('dealt');
     if (ui.lungeUid === c.uid) classes.push('lunging');
     const card = cardElement(c.id, { atk: c.atk, hp: c.hp, cls: classes.join(' '), badge });
+    card.dataset.uid = c.uid;
+    card.dataset.side = side;
     card.style.setProperty('--lunge', side === 'player' ? '-38px' : '38px');
     if (side === 'player') card.addEventListener('click', () => handlers.onBoardCard(i));
     else card.addEventListener('click', () => handlers.onTarget(i));
@@ -243,6 +246,8 @@ export function renderTable(root, state, ui, handlers) {
       lift: Math.abs(i - mid) * 5,
       cls: `${def.cost > state.player.energy ? 'unaffordable' : ''}${ui.selectedHand === i ? ' selected' : ''}`,
     });
+    card.dataset.handId = id;
+    card.dataset.handIndex = i;
     card.title = `Press ${i + 1} or click to play ${def.name}`;
     card.addEventListener('click', () => handlers.onHandCard(i));
     hand.append(card);
