@@ -3,7 +3,7 @@
 
 import {
   newGame, shotState, startTurn, playCard, castSpell, attack,
-  legalTargets, aiStep,
+  legalTargets, aiStep, heroPower, setDifficulty,
 } from './engine.js';
 import { CARDS } from './cards.js';
 import { renderTable } from './render.js';
@@ -51,11 +51,22 @@ function checkEnd() {
 }
 
 const handlers = {
-  onStart() {
+  onStart(level = 'knight') {
+    setDifficulty(state, level);
     state.phase = 'playing';
     startTurn(state, 'player');
     sfx.turn();
     draw();
+  },
+
+  onHeroPower() {
+    if (state.active !== 'player' || ui.busy || state.phase !== 'playing') return;
+    const result = heroPower(state, 'player');
+    if (!result.ok) { sfx.error(); setHint(result.why); return; }
+    sfx.spell();
+    ui.hint = '';
+    draw();
+    checkEnd();
   },
 
   onRestart() {
@@ -198,6 +209,8 @@ document.addEventListener('keydown', (event) => {
   } else if (event.key === ' ' || event.key === 'Enter') {
     event.preventDefault();
     handlers.onEndTurn();
+  } else if (event.key === 'h' || event.key === 'H') {
+    handlers.onHeroPower();
   } else if (/^[1-8]$/.test(event.key)) {
     const index = Number(event.key) - 1;
     if (index < state.player.hand.length) handlers.onHandCard(index);

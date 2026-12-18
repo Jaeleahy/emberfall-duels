@@ -1,7 +1,7 @@
 // DOM renderer for Emberfall Duels: builds the table from engine state.
 // It owns no rules; main.js passes callbacks for every click.
 
-import { CARDS, SUITS } from './cards.js';
+import { CARDS, SUITS, RARITIES } from './cards.js';
 
 function el(tag, cls, text) {
   const node = document.createElement(tag);
@@ -13,20 +13,30 @@ function el(tag, cls, text) {
 export function cardElement(id, opts = {}) {
   const def = CARDS[id];
   const suit = SUITS[def.suit];
-  const card = el('div', 'card');
+  const rarity = RARITIES[def.rarity || 'common'];
+  const card = el('div', `card rarity-${def.rarity || 'common'}`);
   card.style.setProperty('--hue', suit.hue);
   card.style.setProperty('--deep', suit.deep);
+  card.style.setProperty('--rarity', rarity.color);
   if (opts.cls) card.classList.add(...opts.cls.split(' '));
   if (opts.tilt !== undefined) card.style.setProperty('--tilt', `${opts.tilt}deg`);
   if (opts.lift !== undefined) card.style.setProperty('--lift', `${opts.lift}px`);
 
   card.append(el('div', 'cost', String(def.cost)));
   card.append(el('div', 'name', def.name));
-  const art = el('div', 'art', suit.shape);
+  const art = el('div', 'art');
+  const img = document.createElement('img');
+  img.src = `assets/${id}.jpg`;
+  img.alt = def.name;
+  img.draggable = false;
+  art.append(img);
   card.append(art);
   const suitline = el('div', 'suitline');
   suitline.append(el('span', '', `${suit.shape} ${suit.name}`));
-  suitline.append(el('span', '', def.kind === 'spell' ? 'Spell' : (def.ability || 'Creature')));
+  const kind = el('span', 'kind');
+  kind.innerHTML = `<i style="color:${rarity.color}">${rarity.gem}</i> `
+    + (def.kind === 'spell' ? 'Spell' : (def.ability || 'Creature'));
+  suitline.append(kind);
   card.append(suitline);
   card.append(el('div', 'text', def.text));
   const stats = el('div', 'stats');
@@ -47,7 +57,11 @@ export function cardElement(id, opts = {}) {
 function heroBar(state, side, ui, handlers) {
   const s = state[side];
   const bar = el('div', `hero-bar${side === 'ai' ? ' enemy' : ''}`);
-  const portrait = el('div', 'portrait', side === 'ai' ? '♞' : '♜');
+  const portrait = el('div', 'portrait');
+  const pimg = document.createElement('img');
+  pimg.src = side === 'ai' ? 'assets/hero-enemy.jpg' : 'assets/hero-player.jpg';
+  pimg.alt = side === 'ai' ? 'The Ashen Court' : 'The Ember Knight';
+  portrait.append(pimg);
   if (ui.targeting && side === 'ai' && ui.targets.includes(-1)) {
     portrait.classList.add('targetable');
     portrait.title = 'Attack the hero';
@@ -56,8 +70,26 @@ function heroBar(state, side, ui, handlers) {
   bar.append(portrait);
   const who = el('div');
   who.append(el('div', 'hero-name', side === 'ai' ? 'The Ashen Court' : 'You, the Ember Knight'));
-  who.append(el('div', 'hero-sub', side === 'ai' ? 'Opponent · AI duelist' : 'Your banner'));
+  who.append(el('div', 'hero-sub', side === 'ai'
+    ? `Opponent · AI duelist · ${state.difficulty}`
+    : 'Your banner · Kindle ready'));
+  const hpbar = el('div', 'hp-bar');
+  const fill = el('div', 'hp-fill');
+  fill.style.width = `${Math.max(0, Math.min(100, (s.hp / s.maxHp) * 100))}%`;
+  hpbar.append(fill);
+  who.append(hpbar);
   bar.append(who);
+  if (side === 'player') {
+    const power = el('button', 'power-btn');
+    const ready = !s.powerUsed && s.energy >= 2 && state.phase === 'playing' && state.active === 'player';
+    power.innerHTML = '✦ Kindle<small>2 energy · 1 dmg + shield</small>';
+    power.disabled = !ready;
+    if (ready) power.classList.add('ready');
+    power.title = 'Hero power: deal 1 damage to the Court, gain 2 shield';
+    power.addEventListener('click', () => handlers.onHeroPower());
+    bar.append(power);
+    if (s.combo > 0) bar.append(el('div', 'combo-meter', `Combo ×${s.combo}`));
+  }
   const life = el('div', 'life');
   const energy = el('div', 'energy');
   for (let i = 0; i < Math.max(s.maxEnergy, 1); i++) {
@@ -65,6 +97,7 @@ function heroBar(state, side, ui, handlers) {
   }
   life.append(energy);
   life.append(el('div', 'deck-count', `Deck ${s.deck.length} · Hand ${s.hand.length}`));
+  if (s.shield > 0) life.append(el('div', 'shield-pill', `⛨ ${s.shield}`));
   const hp = el('div', 'hp-pill');
   hp.innerHTML = `♥ ${Math.max(s.hp, 0)} <small>/ ${s.maxHp}</small>`;
   life.append(hp);
@@ -104,26 +137,38 @@ function titleOverlay(handlers) {
   const overlay = el('div', 'overlay');
   const panel = el('div', 'panel');
   const suits = el('div', 'suits');
-  suits.innerHTML = '<span style="color:#ff7a3c">▲</span><span style="color:#3cb6ff">●</span>'
-    + '<span style="color:#57d977">◆</span><span style="color:#b78cff">■</span>';
+  suits.innerHTML = '<span style="color:#c73e2e">▲</span><span style="color:#2f7f9f">●</span>'
+    + '<span style="color:#4a8f5d">◆</span><span style="color:#6b7f78">■</span>';
   panel.append(suits);
+  const banner = el('div', 'panel-art');
+  banner.innerHTML = '<img src="assets/leviathan.jpg" alt="Tide Leviathan">'
+    + '<img class="mid" src="assets/phoenix.jpg" alt="Ember Phoenix">'
+    + '<img src="assets/colossus.jpg" alt="Stone Colossus">';
+  panel.append(banner);
   panel.append(el('h1', '', 'EMBERFALL DUELS'));
   panel.append(el('p', 'tagline', 'One deck, four suits, and the Ashen Court across the table.'));
+  const chips = el('div', 'feature-chips');
+  chips.innerHTML = '<span>▲ Element wheel</span><span>✦ Hero powers</span>'
+    + '<span>✧ 3-card combos</span><span>★ 24 painted cards</span>';
+  panel.append(chips);
   const rules = el('div', 'rules');
   rules.innerHTML = [
     '<span><b>Goal:</b> cut the Court from 30 ♥ to 0 before it cuts you.</span>',
     '<span><b>Energy:</b> refills and grows each turn. Cards cost 1–7.</span>',
     '<span><b>Creatures</b> fight on the board; click one, then its target.</span>',
     '<span><b>Guard</b> must be attacked first. <b>Swift</b> strikes at once.</span>',
-    '<span><b>Spells</b> burn, snare, heal and rally. Read the card.</span>',
-    '<span><b>Keys:</b> 1–8 pick a card, Space ends the turn, Esc cancels.</span>',
+    '<span><b>Element wheel:</b> Ember burns Thorn, Thorn drinks Tide, Tide quenches Ember (+1 damage).</span>',
+    '<span><b>Kindle</b> hero power + <b>combos:</b> 3 cards in a turn grant +3 shield.</span>',
   ].join('');
   panel.append(rules);
   const row = el('div', 'row');
-  const start = el('button', '', '⚔  Begin the duel');
-  start.addEventListener('click', handlers.onStart);
-  row.append(start);
+  for (const [level, label] of [['squire', 'Squire'], ['knight', '⚔ Knight'], ['warlord', 'Warlord']]) {
+    const btn = el('button', level === 'knight' ? '' : 'ghost', label);
+    btn.addEventListener('click', () => handlers.onStart(level));
+    row.append(btn);
+  }
   panel.append(row);
+  panel.append(el('p', 'diff-note', 'Pick a difficulty — Knight is the true duel. Keys 1–8, Space, Esc.'));
   overlay.append(panel);
   return overlay;
 }
@@ -139,7 +184,9 @@ function endOverlay(state, handlers) {
     : 'The Ashen Court keeps the hall tonight. Shuffle up and return.'));
   const score = el('p', 'final-score');
   score.innerHTML = `Final life — You <b>${Math.max(state.player.hp, 0)} ♥</b>`
-    + ` · Ashen Court <b>${Math.max(state.ai.hp, 0)} ♥</b><br>Decided on turn <b>${state.turn}</b>`;
+    + ` · Ashen Court <b>${Math.max(state.ai.hp, 0)} ♥</b><br>Decided on turn <b>${state.turn}</b>`
+    + ` · damage dealt <b>${state.stats.playerDamage}</b>`
+    + ` · best combo <b>×${Math.max(state.stats.bestCombo, 1)}</b>`;
   panel.append(score);
   const row = el('div', 'row');
   const again = el('button', '', '↻  Duel again');

@@ -1,7 +1,7 @@
 // Emberfall Duels rules engine: pure state transitions, no DOM.
 // The renderer and the AI both drive a match through these functions.
 
-import { CARDS, DECK_RECIPE } from './cards.js';
+import { CARDS, DECK_RECIPE, elementBonus } from './cards.js';
 
 export const BOARD_LIMIT = 5;
 export const HAND_LIMIT = 8;
@@ -32,6 +32,7 @@ function newSide(name, rng) {
   return {
     name, hp: START_HP, maxHp: START_HP, shield: 0,
     energy: 0, maxEnergy: 0, fatigue: 0,
+    powerUsed: true, combo: 0, comboShielded: false,
     deck: shuffledDeck(rng), hand: [], board: [],
   };
 }
@@ -42,10 +43,20 @@ export function newGame(seed = Date.now() % 2147483647) {
     rng, turn: 0, active: 'player', phase: 'title',
     player: newSide('You', rng),
     ai: newSide('The Ashen Court', rng),
-    log: [], winner: null,
+    log: [], winner: null, difficulty: 'knight',
+    stats: { playerDamage: 0, aiDamage: 0, cardsPlayed: 0, bestCombo: 0 },
   };
   for (let i = 0; i < 4; i++) drawCard(state, 'player', true);
   for (let i = 0; i < 4; i++) drawCard(state, 'ai', true);
+  return state;
+}
+
+// Difficulty bends the Court, never the rules: Squire starts it at
+// 24 life, Warlord gives it a shield and a head start on energy.
+export function setDifficulty(state, level) {
+  state.difficulty = level;
+  if (level === 'squire') { state.ai.hp = 24; state.ai.maxHp = 24; }
+  if (level === 'warlord') { state.ai.shield = 6; state.ai.maxEnergy = 1; }
   return state;
 }
 
@@ -80,6 +91,8 @@ export function damageHero(state, side, amount) {
   const absorbed = Math.min(s.shield, amount);
   s.shield -= absorbed;
   s.hp -= amount - absorbed;
+  if (side === 'ai') state.stats.playerDamage += amount;
+  else state.stats.aiDamage += amount;
   if (s.hp <= 0 && !state.winner) {
     state.winner = other(side);
     state.phase = 'ended';
@@ -93,6 +106,9 @@ export function startTurn(state, side) {
   if (side === 'player') state.turn += 1;
   s.maxEnergy = Math.min(8, s.maxEnergy + 1);
   s.energy = s.maxEnergy;
+  s.powerUsed = false;
+  s.combo = 0;
+  s.comboShielded = false;
   for (const c of s.board) {
     if (c.frozen > 0) { c.frozen -= 1; c.canAttack = false; }
     else c.canAttack = true;
@@ -111,12 +127,51 @@ function summon(state, side, id) {
   if (def.ability === 'spark') damageHero(state, other(side), def.cost >= 7 ? 2 : 1);
   if (def.ability === 'mend') healHero(state, side, def.cost >= 5 ? 4 : 3);
   if (def.ability === 'draw') drawCard(state, side);
+  if (def.ability === 'bloom') {
+    healHero(state, side, 2);
+    for (const c of state[side].board) c.hp = Math.min(c.maxHp, c.hp + 2);
+  }
   return creature;
 }
 
 export function healHero(state, side, amount) {
   const s = state[side];
   s.hp = Math.min(s.maxHp, s.hp + amount);
+}
+
+// Combo: every card after the first in a turn builds the chain;
+// landing a 3-card combo wraps your hero in +3 shield.
+function registerPlay(state, side) {
+  const s = state[side];
+  s.combo += 1;
+  state.stats.cardsPlayed += 1;
+  if (side === 'player') state.stats.bestCombo = Math.max(state.stats.bestCombo, s.combo);
+  if (s.combo >= 3 && !s.comboShielded) {
+    s.comboShielded = true;
+    s.shield += 3;
+    log(state, `${s.name} lands a ${s.combo}-card combo: +3 shield.`);
+  }
+}
+
+// Hero powers, once a turn for 2 energy. The Ember Knight kindles a
+// spark into the Court and banks shield; the Court drains life back.
+export const POWER_COST = 2;
+export function heroPower(state, side) {
+  const s = state[side];
+  if (s.powerUsed) return { ok: false, why: 'Hero power already used this turn.' };
+  if (s.energy < POWER_COST) return { ok: false, why: 'Hero power costs 2 energy.' };
+  s.energy -= POWER_COST;
+  s.powerUsed = true;
+  if (side === 'player') {
+    s.shield += 2;
+    log(state, 'Kindle: 1 damage to the Court, +2 shield.');
+    damageHero(state, 'ai', 1);
+  } else {
+    log(state, 'The Court drains 1 life from you.');
+    damageHero(state, 'player', 1);
+    healHero(state, 'ai', 1);
+  }
+  return { ok: true };
 }
 
 // Returns { ok } or { ok:false, why }. Spells that need a target return
@@ -138,6 +193,7 @@ export function playCard(state, side, handIndex) {
   }
   s.hand.splice(handIndex, 1);
   s.energy -= def.cost;
+  registerPlay(state, side);
   if (def.kind === 'creature') {
     summon(state, side, id);
     log(state, `${s.name} plays ${def.name}.`);
@@ -145,6 +201,17 @@ export function playCard(state, side, handIndex) {
     healHero(state, side, 5);
     drawCard(state, side);
     log(state, `${s.name} casts Renew.`);
+  } else if (def.spell === 'inferno') {
+    const foes = [...state[other(side)].board];
+    for (const c of foes) {
+      const i = state[other(side)].board.indexOf(c);
+      if (i >= 0) hurtCreature(state, other(side), i, 2);
+    }
+    log(state, `${s.name} unleashes Inferno on the enemy board.`);
+  } else if (def.spell === 'aegis') {
+    s.shield += 6;
+    drawCard(state, side);
+    log(state, `${s.name} raises the Aegis of Dawn: +6 shield.`);
   } else if (def.spell === 'rally') {
     for (const c of s.board) { c.atk += 2; c.hp += 2; c.maxHp += 2; }
     log(state, `${s.name} rallies: every creature gains +2/+2.`);
@@ -160,6 +227,7 @@ export function castSpell(state, side, handIndex, target) {
   if (!def || def.cost > s.energy) return { ok: false, why: 'Cannot cast that.' };
   s.hand.splice(handIndex, 1);
   s.energy -= def.cost;
+  registerPlay(state, side);
   if (def.spell === 'bolt') {
     if (target.boardIndex < 0) damageHero(state, target.side, 3);
     else hurtCreature(state, target.side, target.boardIndex, 3);
@@ -181,6 +249,13 @@ export function hurtCreature(state, side, boardIndex, amount) {
   if (c.hp <= 0) {
     board.splice(boardIndex, 1);
     log(state, `${CARDS[c.id].name} is destroyed.`);
+    if (CARDS[c.id].ability === 'reborn' && board.length < BOARD_LIMIT) {
+      board.splice(boardIndex, 0, {
+        uid: uidCounter++, id: 'cinder_imp', atk: 2, hp: 1, maxHp: 1,
+        canAttack: false, frozen: 0, justPlayed: true,
+      });
+      log(state, 'It rises again as a Cinder Imp.');
+    }
   }
 }
 
@@ -208,8 +283,11 @@ export function attack(state, side, boardIndex, targetIndex) {
   } else {
     const defender = state[foeSide].board[targetIndex];
     const defName = CARDS[defender.id].name;
-    const back = defender.atk;
-    hurtCreature(state, foeSide, targetIndex, attacker.atk);
+    const bonus = elementBonus(CARDS[attacker.id].suit, CARDS[defender.id].suit);
+    const back = defender.atk
+      + elementBonus(CARDS[defender.id].suit, CARDS[attacker.id].suit);
+    hurtCreature(state, foeSide, targetIndex, attacker.atk + bonus);
+    if (bonus) log(state, `Element edge: +1 damage (${CARDS[attacker.id].suit} beats ${CARDS[defender.id].suit}).`);
     const stillThere = s.board.indexOf(attacker);
     if (stillThere >= 0) hurtCreature(state, side, stillThere, back);
     log(state, `${CARDS[attacker.id].name} trades blows with ${defName}.`);
@@ -246,6 +324,19 @@ export function aiStep(state) {
       return 'Snare Current';
     }
   }
+  const infernoAt = ai.hand.findIndex((id) => id === 'inferno');
+  if (infernoAt >= 0 && ai.energy >= 4) {
+    const kills = state.player.board.filter((c) => c.hp <= 2).length;
+    if (kills >= 2 || state.player.board.length >= 4) {
+      playCard(state, 'ai', infernoAt);
+      return 'unleashes Inferno';
+    }
+  }
+  const aegisAt = ai.hand.findIndex((id) => id === 'aegis');
+  if (aegisAt >= 0 && ai.energy >= 2 && ai.hp <= 14 && ai.shield === 0) {
+    playCard(state, 'ai', aegisAt);
+    return 'raises the Aegis of Dawn';
+  }
   // Play the most expensive affordable creature, then cheap spells.
   let pick = -1; let pickCost = -1;
   ai.hand.forEach((id, i) => {
@@ -281,6 +372,7 @@ export function aiStep(state) {
     const targets = legalTargets(state, 'ai');
     const killable = targets.filter((t) => t >= 0
       && state.player.board[t].hp <= attacker.atk
+        + elementBonus(CARDS[attacker.id].suit, CARDS[state.player.board[t].id].suit)
       && state.player.board[t].atk < attacker.hp);
     const guardTarget = targets.find((t) => t >= 0 && CARDS[state.player.board[t].id].ability === 'guard');
     let target;
@@ -290,6 +382,11 @@ export function aiStep(state) {
     else target = targets[0];
     attack(state, 'ai', ready, target);
     return target < 0 ? 'attacks your hero' : 'attacks your creature';
+  }
+  // Spend leftover energy on the drain hero power.
+  if (!ai.powerUsed && ai.energy >= POWER_COST && !state.winner) {
+    heroPower(state, 'ai');
+    return 'drains your life';
   }
   return null;
 }
@@ -312,17 +409,23 @@ export function shotState(kind) {
     return state;
   }
   state.player.hp = 21; state.ai.hp = 17;
-  state.player.maxEnergy = 6; state.player.energy = 4;
-  state.ai.maxEnergy = 6; state.ai.energy = 0;
-  state.player.hand = ['ember_bolt', 'wave_rider', 'renew', 'grove_elder', 'cinder_imp'];
-  state.ai.hand = ['ash_hound', 'rally', 'pebble_golem'];
+  state.player.shield = 5; state.ai.shield = 3;
+  state.player.maxEnergy = 7; state.player.energy = 5;
+  state.ai.maxEnergy = 7; state.ai.energy = 0;
+  state.player.powerUsed = false; state.player.combo = 2;
+  state.stats = { playerDamage: 16, aiDamage: 12, cardsPlayed: 14, bestCombo: 3 };
+  state.player.hand = ['ember_bolt', 'phoenix', 'inferno', 'grove_elder', 'cinder_imp'];
+  state.ai.hand = ['ash_hound', 'rally', 'pebble_golem', 'leviathan'];
   put('ai', 'crystal_warden');
   put('ai', 'ash_hound', { hp: 1 });
+  put('ai', 'storm_drake', { hp: 5 });
   put('ai', 'tide_sprite');
   put('player', 'briar_beast', { buff: 2 });
   put('player', 'reef_guardian', { hp: 4 });
+  put('player', 'pyre_knight');
   put('player', 'cinder_imp');
-  state.log = ['Turn 6. Your move.', 'The Ashen Court rallies: every creature gains +2/+2.'];
+  state.log = ['Turn 6. Your move — combo x2, one more card for +3 shield.',
+    'Element edge: Ember burns Thorn for +1. Kindle is ready.'];
   if (kind === 'win') {
     state.ai.hp = 0; state.winner = 'player'; state.phase = 'ended';
     state.log = ['Magma Titan hits The Ashen Court for 8.', 'The Ashen Court crumbles.'];
