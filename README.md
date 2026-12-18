@@ -38,8 +38,8 @@ directly in a desktop browser. No network, no build step, no dependencies.
 
 - `game/index.html` — the page; `game/src/` holds the game split by job:
   `cards.js` (the 18 cards and four suits), `engine.js` (rules and the AI),
-  `render.js` (the table), `main.js` (input and turn flow), `audio.js`
-  (synthesized sound), `styles.css` (the hall).
+  `render.js` (the table), `main.js` (input and turn flow), `fx.js`
+  (impact feedback), `audio.js` (synthesized sound), `styles.css`.
 - `screenshots/` — title, mid-duel table, victory and defeat, rendered by
   the game's own code (`?shot=title|table|win|loss`).
 - `main.ts` — hands the entry in: copies `game/` and `screenshots/` to
@@ -58,6 +58,21 @@ The table was repainted light: rice-paper ground, celadon-green primary,
 vermilion accent and ink text — an East-Asian porcelain look that stands
 apart from the field's dark tables while keeping every card readable.
 The painted art is lightly toned to sit on the paper ground.
+
+## v5 — impact, animation and art pass
+
+Every action now lands: damage/heal/shield floaters (element-edge hits
+read bigger in vermilion), suit-coloured particle bursts, impact rings,
+death ghosts that dissolve, hit-stop and scaled screen shake on heavy
+blows, and Inferno washes the board in flame. Cards fly from hand to
+board, attackers charge along the line to their target, neighbours
+glide when the board reflows, drawn cards flip in from the deck, turns
+announce themselves, and victory rains porcelain confetti. Sound is
+layered to match — thump under hits, distinct spell/heal/shield/death
+voices, all synthesized. Eight illustrations were repainted brighter
+in the celadon-and-vermilion palette (both hero portraits, Inferno,
+Crystal Warden, Stone Colossus, Thorn Scout, Aegis, Rally — no more
+duplicated art) and the rest were re-graded to sit on the paper ground.
 
 ## License
 
