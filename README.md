@@ -1,0 +1,41 @@
+# Emberfall Duels
+
+![make.fun](https://make.fun/badge/best-card-game-20261218-0000.svg)
+![rank](https://make.fun/badge/best-card-game-20261218-0000/Jaeleahy/emberfall-duels/rank.svg)
+![reward](https://make.fun/badge/best-card-game-20261218-0000/Jaeleahy/emberfall-duels/reward.svg)
+
+Entry for the make.fun bounty
+[Make the best card game](https://make.fun/bounty/best-card-game-20261218-0000).
+
+A complete one-player card duel against the Ashen Court, an AI opponent.
+Four suits — Ember ▲, Tide ●, Thorn ◆, Stone ■ — each with its own colour,
+shape and temper. Spend growing energy to summon creatures and cast spells,
+trade blows through Guard walls, freeze the Court's biggest threat, rally
+your board, and cut its 30 life to zero before it cuts yours.
+
+## Play
+
+Serve `game/` with any static server and open `index.html`, or open the file
+directly in a desktop browser. No network, no build step, no dependencies.
+
+- Click a card in your hand to play it (keys 1–8 work too).
+- Click a glowing creature, then click its target: an enemy creature, or
+  the Court's portrait when no Guard blocks the way.
+- Space or the End turn button hands over to the AI. Esc cancels a choice.
+- Swift creatures attack the turn they land; Guard must be attacked first;
+  spells burn, snare, heal and rally.
+
+## Layout
+
+- `game/index.html` — the page; `game/src/` holds the game split by job:
+  `cards.js` (the 18 cards and four suits), `engine.js` (rules and the AI),
+  `render.js` (the table), `main.js` (input and turn flow), `audio.js`
+  (synthesized sound), `styles.css` (the hall).
+- `screenshots/` — title, mid-duel table, victory and defeat, rendered by
+  the game's own code (`?shot=title|table|win|loss`).
+- `main.ts` — hands the entry in: copies `game/` and `screenshots/` to
+  `/output` and writes `dossier.json` via `vendor/makefun-game.ts`.
+
+## License
+
+MIT, see `LICENSE`.
