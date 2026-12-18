@@ -13,6 +13,13 @@ shape and temper. Spend growing energy to summon creatures and cast spells,
 trade blows through Guard walls, freeze the Court's biggest threat, rally
 your board, and cut its 30 life to zero before it cuts yours.
 
+Version 2 adds an element wheel (Ember burns Thorn, Thorn drinks Tide,
+Tide quenches Ember, +1 combat damage), hero powers (Kindle vs the
+Court's drain), 3-card combos that grant shield, rarity tiers with
+totem-glyph card art, six new cards (Inferno, Ember Phoenix, Tide
+Leviathan, Bloom Dryad, Aegis of Dawn, Stone Colossus — 24 unique
+cards in a 28-card deck), three difficulties, and a smarter Court.
+
 ## Play
 
 Serve `game/` with any static server and open `index.html`, or open the file
@@ -24,6 +31,8 @@ directly in a desktop browser. No network, no build step, no dependencies.
 - Space or the End turn button hands over to the AI. Esc cancels a choice.
 - Swift creatures attack the turn they land; Guard must be attacked first;
   spells burn, snare, heal and rally.
+- Press H (or the Kindle button) for your hero power; chain 3 cards in
+  one turn for +3 shield; mind the element wheel when trading.
 
 ## Layout
 
@@ -35,6 +44,20 @@ directly in a desktop browser. No network, no build step, no dependencies.
   the game's own code (`?shot=title|table|win|loss`).
 - `main.ts` — hands the entry in: copies `game/` and `screenshots/` to
   `/output` and writes `dossier.json` via `vendor/makefun-game.ts`.
+
+## v3 — painted edition
+
+Every one of the 24 cards now carries its own original painted
+illustration (`game/assets/`), the heroes have painted portraits, and
+the duel is fought over a burning arena backdrop. Card layout was
+rebuilt so names, suits, keywords and rules text never collide.
+
+## v4 — porcelain palette
+
+The table was repainted light: rice-paper ground, celadon-green primary,
+vermilion accent and ink text — an East-Asian porcelain look that stands
+apart from the field's dark tables while keeping every card readable.
+The painted art is lightly toned to sit on the paper ground.
 
 ## License
 
